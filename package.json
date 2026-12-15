@@ -1,0 +1,43 @@
+
+{
+  "name": "drasfz",
+  "version": "0.1.0",
+  "author": "RicardoMC310",
+  "description": "Document Reader And Storage Format with Zstandard",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "document",
+    "serialization",
+    "storage",
+    "zstandard",
+    "zstd",
+    "typescript"
+  ],
+  "devDependencies": {
+    "@tsconfig/recommended": "^1.0.14",
+    "@types/node": "^26.6.12",
+    "@types/yauzl": "^3.4.0"
+  },
+  "dependencies": {
+    "@mongodb-js/zstd": "^7.0.1",
+    "fast-xml-parser": "^5.12.1",
+    "yauzl": "^3.4.0",
+    "zod": "^4.6.7"
+  }
+}

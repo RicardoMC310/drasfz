@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<drasfz>
+
+  <metadata>
+
+    <formatVersion>1.0.0</formatVersion> <!-- versão do drasfz q salvou o arquivo -->
+
+    <compress>
+      <level>8</level> <!-- o peso da compressão do zstd -->
+      <originalSize>4736</originalSize> <!-- tamanho original do XML -->
+      <compressedSize>2382</compressedSize> <!-- tamanho do XML após a compressão -->
+      <algorithm>zstd</algorithm> <!-- algoritmo usado para comprimir os dados -->
+    </compress>
+
+  </metadata>
+
+  <data type="object">
+    <property name="id" type="number">
+      <value>2</value>
+    </property>
+
+    <property name="title" type="string">
+      <value>Genesis</value>
+    </property>
+
+    <property name="content" type="array">
+
+      <array>
+        <item type="string">
+          <value>A</value>
+        </item>
+        <item type="string">
+          <value>sadahsg asjhdg jasgd jhasdjasjd sgj d.</value>
+        </item>
+        <item type="string">
+          <value>fdhfgdsjgfjsd.</value>
+        </item>
+      </array>
+
+    </property>
+
+    <property name="author" type="object">
+
+      <object>
+        <property name="id" type="string">
+          <value>User123</value>
+        </property>
+
+        <property name="name" type="string">
+          <value>Ricardo M. costa</value>
+        </property>
+      </object>
+
+    </property>
+
+    <property name="createdAt" type="string">
+      <value>Mon, 14 Dec 2026 20:03:05 GMT</value>
+    </property>
+
+  </data>
+
+</drasfz>
