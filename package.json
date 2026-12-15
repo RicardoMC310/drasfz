@@ -1,6 +1,5 @@
-
 {
-  "name": "drasfz",
+  "name": "@rickmc310/drasfz",
   "version": "0.1.0",
   "author": "RicardoMC310",
   "description": "Document Reader And Storage Format with Zstandard",
