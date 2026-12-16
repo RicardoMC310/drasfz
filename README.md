@@ -29,11 +29,15 @@ The library is intentionally **independent of consumer domain models**. Drasfz d
 
 - Generic recursive data model: `DrasfzValue` / `DrasfzData` / `DrasfzPrimitive`.
 - `DrasfzCodec<T>` contract for domain ↔ Drasfz value mapping.
-- `.drasfz` persistence pipeline: `encode -> XML serialize -> Zstd compress -> file`.
-- Restore pipeline: `file -> Zstd decompress -> XML parse -> deserialize -> decode`.
+- `.drasfz` persistence pipeline: `save -> codec.encode -> XML serialize -> Zstd compress -> file`.
+- Restore pipeline: `load -> file -> Zstd decompress -> XML parse -> deserialize -> codec.decode`.
 - DOCX reading pipeline: `.docx -> reader -> parser -> DrasfzDocx` document model.
 - Pluggable DOCX readers/parsers (use the defaults or provide your own).
 - Built-in `DrasfzDocxCodec` for encoding/decoding interpreted DOCX documents.
+- Typed errors: `DrasfzError`, `DrasfzValidationError`, `DrasfzConfigError`, `DrasfzFileError`, `DrasfzPipelineError`.
+- Input validation for API configuration, filenames, file type, constructors and constructor args.
+- Stage-level error wrapping for `save`, `load` and `read` (`"operation: failed during stage"`, preserving the original error in `cause`).
+- Automatic extension handling: `.drasfz` is appended when missing; a mismatched extension is rejected.
 - TypeScript declarations included (ESM package).
 
 ## Installation
@@ -57,7 +61,12 @@ import {
   DrasfzDocx,
   DrasfzDocxCodec,
   DrasfzDocxFileReader,
-  DrasfzDocxFileParser
+  DrasfzDocxFileParser,
+  DrasfzError,
+  DrasfzConfigError,
+  DrasfzFileError,
+  DrasfzPipelineError,
+  DrasfzValidationError
 } from "@rickmc310/drasfz";
 
 import type {
@@ -66,6 +75,7 @@ import type {
   DrasfzValue,
   DrasfzData,
   DrasfzPrimitive,
+  DrasfzFileTypeAllowed,
   DrasfzFileReader,
   DrasfzFileReaderConstructor,
   DrasfzFileParser,
@@ -182,15 +192,17 @@ await drasfz.save({
 
 `save()` does the following:
 
-1. Instantiates the codec (`new codec(...codecArgs ?? [])`).
-2. Encodes your data to `DrasfzValue`.
-3. Serializes the value to Drasfz XML.
-4. Compresses the XML with Zstandard.
-5. Writes the result to `${filename}.drasfz`.
+1. Validates the configuration object, filename, codec constructor and `codecArgs` array.
+2. Resolves the filename with `DrasfzPathFileSystem` (adds `.drasfz` when missing; rejects a different explicit extension).
+3. Instantiates the codec and runs `encode()`.
+4. Serializes the resulting `DrasfzValue` to Drasfz XML.
+5. Compresses the XML with Zstandard.
+6. Writes the compressed buffer to disk.
+7. Wraps unexpected failures in `DrasfzPipelineError`, preserving the original error as `cause`.
 
-> **Note:** `save()` appends `.drasfz` automatically.
+> **Note:** `save()` appends `.drasfz` automatically when no extension is provided. `filename: "user"` writes `user.drasfz`, and `filename: "user.drasfz"` also writes `user.drasfz`. An explicit different extension (e.g. `user.json`) is rejected with `DrasfzValidationError`.
 
-`save()` returns `Promise<void>`. The `data` type is inferred from the codec; you can also pass the generic explicitly when needed (e.g. `drasfz.save<User>(...)`).
+`save()` returns `Promise<void>`. The `data` type is inferred from the codec/data; you can also pass the generic explicitly when needed (e.g. `drasfz.save<User>(...)`).
 
 ### Load
 
@@ -205,13 +217,16 @@ console.log(user);
 
 `load()` does the reverse:
 
-1. Instantiates the codec.
-2. Reads `${filename}.drasfz`.
-3. Decompresses the Zstandard payload.
-4. Parses and deserializes the XML into `DrasfzValue`.
-5. Decodes the value with your codec and returns it.
+1. Validates the configuration object, filename, codec constructor and `codecArgs`.
+2. Resolves the filename to `.drasfz`.
+3. Instantiates the codec.
+4. Reads the file.
+5. Decompresses the Zstandard payload.
+6. Parses and deserializes the XML into `DrasfzValue`.
+7. Decodes the value with the codec and returns it.
+8. Wraps unexpected failures in `DrasfzPipelineError`, preserving the original error as `cause`.
 
-> **Note:** `load()` also appends `.drasfz` automatically.
+> **Note:** `load()` uses the same filename resolution as `save()`.
 
 `load()` returns `Promise<T>`. The result type is usually inferred from the codec (`T` comes from `DrasfzCodec<T>`). If TypeScript cannot infer it in your context, type it explicitly:
 
@@ -224,7 +239,7 @@ const user = await drasfz.load<User>({
 
 ### Codec constructor arguments
 
-Both `save()` and `load()` accept optional `codecArgs`, which are forwarded to the codec constructor:
+Both `save()` and `load()` accept optional `codecArgs`, which are forwarded to the codec constructor. `codecArgs` must be an array when present; otherwise a `DrasfzConfigError` is thrown.
 
 ```ts
 await drasfz.save({
@@ -234,6 +249,69 @@ await drasfz.save({
   codecArgs: [/* ...constructor args */]
 });
 ```
+
+## Error handling and validation (current)
+
+### Typed errors
+
+```ts
+class DrasfzError extends Error {
+  constructor(message: string, options?: ErrorOptions);
+}
+
+class DrasfzValidationError extends DrasfzError {}
+class DrasfzConfigError extends DrasfzError {}
+class DrasfzFileError extends DrasfzError {}
+class DrasfzPipelineError extends DrasfzError {}
+```
+
+- `DrasfzValidationError`: invalid configuration shape, filename or file type.
+- `DrasfzConfigError`: invalid constructor/args passed to the library.
+- `DrasfzPipelineError`: a failure in one of the internal stages (constructor/encode/serialize/compress/read/decompress/parse/deserialize/decode). The original error is kept in `error.cause`.
+- `DrasfzFileError`: declared and exported for file-related errors. The current `save`/`load`/`read` code does not throw it directly (filesystem failures are currently wrapped by `DrasfzPipelineError`).
+
+Example:
+
+```ts
+import {
+  Drasfz,
+  DrasfzError,
+  DrasfzPipelineError,
+  DrasfzValidationError
+} from "@rickmc310/drasfz";
+
+try {
+  await drasfz.load({ filename: "user", codec: UserCodec });
+} catch (error) {
+  if (error instanceof DrasfzValidationError) {
+    // bad input (e.g. empty filename)
+  } else if (error instanceof DrasfzPipelineError) {
+    console.error(error.message);      // "load: failed during zstd.decompress"
+    console.error(error.cause);        // original library/filesystem error
+  } else if (error instanceof DrasfzError) {
+    // other known Drasfz errors
+  } else {
+    throw error;
+  }
+}
+```
+
+### Validation performed by `Drasfz`
+
+- `conf` must be a non-null, non-array object.
+- `filename` must be a non-empty string.
+- `codec`, `reader` and `parser` must be constructable functions when provided.
+- `codecArgs`, `readerArgs` and `parserArgs` must be arrays when provided.
+- `type` in `read()` must be a supported type (`"docx"` in this version).
+- A file extension must match the operation: `.drasfz` for `save`/`load`, `.docx` for `read` (extension is added when missing).
+
+### Stage names used in errors
+
+`save`: `codec.new`, `codec.encode`, `xml.serialize`, `zstd.compress`, `filesystem.write`.
+
+`load`: `codec.new`, `filesystem.read`, `zstd.decompress`, `xml.parse`, `xml.deserialize`, `codec.decode`.
+
+`read`: `reader.new`, `parser.new`, `filesystem.read`, `reader.read`, `parsed.parse`.
 
 ## The `.drasfz` file format (current implementation)
 
@@ -320,12 +398,14 @@ Implementation details (current):
 - Primitive values are stored in `<value>...</value>`.
 - `null` is represented by `type="null"` with empty content.
 - XML text/attribute escaping is applied during serialization.
+- The deserializer validates basic shape and supported types, throwing plain `Error` objects at this layer; those become `DrasfzPipelineError` when called through `Drasfz.load()`.
 
 ### Zstandard compression
 
 - Compression uses `@mongodb-js/zstd`.
 - The current implementation compresses with Zstandard level **22**.
 - Decompression returns the UTF-8 XML payload before parsing/deserialization.
+- Compression failures are wrapped as `DrasfzPipelineError` at the `Drasfz.save()` / `Drasfz.load()` boundaries.
 
 > **Format note:** the repository includes a `format.xml` example showing a possible metadata block (format version, compression info, sizes). The current serializer/deserializer implementation does **not** emit or read metadata yet; it serializes/deserializes the `data` payload shown above.
 
@@ -358,31 +438,68 @@ export interface DrasfzFileParser<T = unknown> {
 }
 ```
 
+### Pipeline registry
+
+The default pipelines are exported as `DrasfzDefaultPipeline` from `./core/drasfz.js` internally (it is **not** re-exported from the package root). It is currently keyed by `DrasfzFileTypeAllowed` (`"docx"`):
+
+```ts
+type DrasfzFileTypeAllowed = "docx";
+
+export const DrasfzDefaultPipeline: {
+  [key: string]: DrasfzPipeline;
+} = {
+  docx: {
+    reader: DrasfzDocxFileReader,
+    parser: DrasfzDocxFileParser
+  }
+};
+```
+
 ### Reading a DOCX (default pipeline)
 
 ```ts
 import { Drasfz } from "@rickmc310/drasfz";
-import type { DrasfzDocx } from "@rickmc310/drasfz";
 
 const drasfz = new Drasfz();
 
-const doc = await drasfz.read<DrasfzDocx>({
+const doc = await drasfz.read({
   filename: "genesis1",
   type: "docx"
 });
 
-console.log(doc.type());   // "docx"
-console.log(doc.text());   // extracted paragraph text joined by newlines
-console.log(doc.blocks()); // DrasfzDocx-specific (paragraph blocks)
+console.log(doc.type()); // "docx"
+console.log(doc.text()); // extracted paragraph text joined by newlines
 ```
 
-`read()` returns `Promise<T>` where `T` defaults to `DrasfzDocument` (the minimal `text()`/`type()` interface). When you use the default DOCX pipeline and need DOCX-specific members like `blocks()`, pass `DrasfzDocx` as the generic type argument (as shown above). You can also type the result as any custom shape when using a custom parser.
+`read()` returns `Promise<DrasfzDocument>` (the minimal `text()`/`type()` interface). DOCX-specific members like `blocks()` are not part of that contract:
+
+```ts
+const doc = await drasfz.read({ filename: "genesis1", type: "docx" });
+
+// doc.blocks() is not available on DrasfzDocument.
+```
+
+Use a cast/narrowing only when you know the default DOCX pipeline produced the value:
+
+```ts
+import type { DrasfzDocx } from "@rickmc310/drasfz";
+
+const doc = await drasfz.read({
+  filename: "genesis1",
+  type: "docx"
+}) as DrasfzDocx;
+
+console.log(doc.blocks());
+```
+
+The current `read()` signature is **not generic** anymore. To get a custom shape from a custom parser, narrow/cast the result yourself (or validate it in your own code).
 
 How the default DOCX pipeline works:
 
-- `Drasfz.read()` reads `${filename}.docx` from disk.
+- `Drasfz.read()` resolves `${filename}.docx` (adds the extension when missing).
 - `DrasfzDocxFileReader` opens the DOCX (ZIP) and extracts `word/document.xml`.
 - `DrasfzDocxFileParser` parses that XML and builds a `DrasfzDocx` document.
+- Any stage failure is wrapped in `DrasfzPipelineError`, with the original error in `cause`.
 
 ### DOCX document model (`DrasfzDocx`)
 
@@ -420,12 +537,16 @@ You can replace only the parser while keeping the default DOCX reader:
 ```ts
 import { Drasfz } from "@rickmc310/drasfz";
 import type { DrasfzFileParser } from "@rickmc310/drasfz";
+import type { DrasfzDocument } from "@rickmc310/drasfz";
 
-class MyDocxParser implements DrasfzFileParser<string[]> {
-  async parse(text: Buffer): Promise<string[]> {
+class MyDocxParser implements DrasfzFileParser<DrasfzDocument> {
+  async parse(text: Buffer): Promise<DrasfzDocument> {
     const xml = text.toString("utf-8");
-    // custom parsing logic here
-    return [xml];
+
+    return {
+      type: () => "docx",
+      text: () => xml
+    };
   }
 }
 
@@ -446,7 +567,11 @@ You can replace both stages. The reader and parser must be compatible with each 
 
 ```ts
 import { Drasfz } from "@rickmc310/drasfz";
-import type { DrasfzFileReader, DrasfzFileParser } from "@rickmc310/drasfz";
+import type {
+  DrasfzFileReader,
+  DrasfzFileParser,
+  DrasfzDocument
+} from "@rickmc310/drasfz";
 
 class RawTextReader implements DrasfzFileReader {
   async read(file: Buffer): Promise<Buffer> {
@@ -455,15 +580,27 @@ class RawTextReader implements DrasfzFileReader {
   }
 }
 
-class LinesParser implements DrasfzFileParser<string[]> {
-  async parse(text: Buffer): Promise<string[]> {
-    return text.toString("utf-8").split(/\r?\n/);
+class LinesDocument implements DrasfzDocument {
+  constructor(private readonly lines: string[]) {}
+
+  text(): string {
+    return this.lines.join("\n");
+  }
+
+  type(): string {
+    return "lines";
+  }
+}
+
+class LinesParser implements DrasfzFileParser<LinesDocument> {
+  async parse(text: Buffer): Promise<LinesDocument> {
+    return new LinesDocument(text.toString("utf-8").split(/\r?\n/));
   }
 }
 
 const drasfz = new Drasfz();
 
-const lines = await drasfz.read({
+const document = await drasfz.read({
   filename: "genesis1",
   type: "docx",
   reader: RawTextReader,
@@ -471,7 +608,7 @@ const lines = await drasfz.read({
 });
 ```
 
-`read()` also accepts `readerArgs` and `parserArgs` to pass constructor arguments to custom implementations.
+`read()` also accepts `readerArgs` and `parserArgs` to pass constructor arguments to custom implementations. Those arrays are validated and forwarded with `new Reader(...readerArgs ?? [])` / `new Parser(...parserArgs ?? [])`.
 
 ## DOCX codec (`DrasfzDocxCodec`)
 
@@ -479,6 +616,7 @@ const lines = await drasfz.read({
 
 ```ts
 import { Drasfz, DrasfzDocxCodec } from "@rickmc310/drasfz";
+import type { DrasfzDocx } from "@rickmc310/drasfz";
 
 const drasfz = new Drasfz();
 
@@ -486,7 +624,7 @@ const drasfz = new Drasfz();
 const doc = await drasfz.read({
   filename: "genesis1",
   type: "docx"
-});
+}) as DrasfzDocx;
 
 // 2) Store the interpreted document as .drasfz
 await drasfz.save({
@@ -509,6 +647,7 @@ Notes about the current DOCX codec implementation:
 - `decode()` validates the input shape with Zod before rebuilding the document.
 - `encode()` serializes paragraph blocks (`type`, `content`, `style`).
 - Missing paragraph styles are encoded as an empty string (`""`) by the current codec.
+- A Zod failure inside `decode()` becomes `DrasfzPipelineError` when called through `Drasfz.load()`.
 
 ## API reference (summary)
 
@@ -516,23 +655,25 @@ Notes about the current DOCX codec implementation:
 
 - `save<T, C>(conf): Promise<void>`
   - `conf.data: T` — data to encode.
-  - `conf.filename: string` — base filename (".drasfz" is appended).
+  - `conf.filename: string` — filename; `.drasfz` is added when missing.
   - `conf.codec: DrasfzCodecConstructor<T>` — codec class.
   - `conf.codecArgs?: ConstructorParameters<C>` — optional codec constructor args.
+  - Validates config/filename/constructor/args, then runs the stages `codec.new -> codec.encode -> xml.serialize -> zstd.compress -> filesystem.write`.
   - The `T` type is normally inferred from the codec/data; you can set it explicitly with `save<T>(...)` if needed.
 - `load<T, C>(conf): Promise<T>`
-  - `conf.filename: string` — base filename (".drasfz" is appended).
+  - `conf.filename: string` — filename; `.drasfz` is added when missing.
   - `conf.codec: DrasfzCodecConstructor<T>` — codec class.
   - `conf.codecArgs?: ConstructorParameters<C>` — optional codec constructor args.
+  - Validates config/filename/constructor/args, then runs the stages `codec.new -> filesystem.read -> zstd.decompress -> xml.parse -> xml.deserialize -> codec.decode`.
   - Returns the decoded value as `T` (inferred from the codec). If inference is not available, pass the generic explicitly: `load<User>(...)`.
-- `read<T, C, P>(conf): Promise<T>` (`T` defaults to `DrasfzDocument`)
-  - `conf.filename: string` — base filename (source extension is appended from `type`).
-  - `conf.type: "docx"` — source file type (currently only `"docx"`).
+- `read(conf): Promise<DrasfzDocument>` (non-generic in the current implementation)
+  - `conf.filename: string` — filename; the source extension is added when missing.
+  - `conf.type: DrasfzFileTypeAllowed` — source file type (currently only `"docx"`).
   - `conf.reader?: DrasfzFileReaderConstructor` — optional custom reader.
-  - `conf.readerArgs?: ConstructorParameters<C>` — optional reader constructor args.
-  - `conf.parser?: DrasfzFileParserConstructor<T>` — optional custom parser.
-  - `conf.parserArgs?: ConstructorParameters<P>` — optional parser constructor args.
-  - Returns the parser result typed as `T`. Use a generic (e.g. `read<DrasfzDocx>(...)`) when you need members not present on `DrasfzDocument`.
+  - `conf.readerArgs?: unknown[]` — optional reader constructor args.
+  - `conf.parser?: DrasfzFileParserConstructor<DrasfzDocument>` — optional custom parser.
+  - `conf.parserArgs?: unknown[]` — optional parser constructor args.
+  - Returns the parser result as `DrasfzDocument`. Use a cast/narrowing when you need a more specific type (e.g. `DrasfzDocx`).
 
 ### Built-in DOCX classes
 
@@ -541,17 +682,27 @@ Notes about the current DOCX codec implementation:
 - `DrasfzDocx` — interpreted DOCX document (`blocks()`, `text()`, `type()`).
 - `DrasfzDocxCodec` — codec for `DrasfzDocx` <-> `DrasfzValue`.
 
+### Errors and helpers
+
+- `DrasfzError` — base class for library errors.
+- `DrasfzValidationError` — invalid input/filename/type.
+- `DrasfzConfigError` — invalid constructor or args.
+- `DrasfzFileError` — exported file-error class (not currently thrown directly).
+- `DrasfzPipelineError` — stage failure wrapper (message: `<operation>: failed during <stage>`; original error in `cause`).
+- `DrasfzFileTypeAllowed` — type: currently `"docx"`.
+
 ## Limitations (current alpha)
 
 - **Alpha API/format:** breaking changes may happen in `0.x` releases.
 - **Supported document reading type:** only `"docx"` is currently supported by `Drasfz.read()`.
+- **Non-generic `read()`:** it returns `DrasfzDocument`; `blocks()` requires a cast/assertion to `DrasfzDocx`.
 - **DOCX parsing scope:** the default parser extracts paragraph blocks (`w:p`) and paragraph style; it does not yet model tables, images, lists, hyperlinks, headers/footers, rich inline formatting, etc.
 - **No renderer layer yet:** there is no built-in HTML/Markdown renderer in the current implementation.
 - **No format metadata yet:** the serializer/deserializer does not currently write/read a metadata block (version/compression metadata) in `.drasfz` files.
 - **Fixed compression level:** Zstandard compression level is currently fixed to `22` in the implementation.
 - **No automatic class serialization:** you must provide a codec for your domain objects.
 - **Filesystem-based convenience API:** `save()`/`load()`/`read()` work with filenames/paths and Node.js filesystem APIs.
-- **Error handling/validation is minimal in some areas:** invalid inputs may throw low-level or generic errors depending on the stage.
+- **Partial validation:** Drasfz validates API input at its boundaries; deeper XML/value/codec/reader/parser outputs are not exhaustively validated, and lower layers still throw plain `Error` in some cases (wrapped as `DrasfzPipelineError` when called through `Drasfz`).
 
 ## Roadmap / planned (not implemented yet)
 
@@ -563,7 +714,7 @@ The following ideas are planned or being explored, but are **not available in th
 - More extensible registration/selection of readers/parsers/renderers.
 - Custom source handling through a user-provided filesystem/reader abstraction (e.g. custom file system reader) and custom type support.
 - `.drasfz` format evolution with explicit metadata/versioning and compatibility/migration strategies.
-- Better validation and error surfaces.
+- Deeper validation and more specific error types at lower layers (XML serializer/deserializer, codec encode/decode, reader/parser outputs).
 
 ## Development (local)
 
