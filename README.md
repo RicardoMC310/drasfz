@@ -39,7 +39,7 @@ The library is intentionally **independent of consumer domain models**. Drasfz d
 ## Installation
 
 ```bash
-npm install drasfz
+npm install @rickmc310/drasfz
 ```
 
 ### Requirements
@@ -58,7 +58,7 @@ import {
   DrasfzDocxCodec,
   DrasfzDocxFileReader,
   DrasfzDocxFileParser
-} from "drasfz";
+} from "@rickmc310/drasfz";
 
 import type {
   DrasfzCodec,
@@ -71,7 +71,7 @@ import type {
   DrasfzFileParser,
   DrasfzFileParserConstructor,
   DrasfzDocument
-} from "drasfz";
+} from "@rickmc310/drasfz";
 ```
 
 ## Core concepts
@@ -93,7 +93,7 @@ export type DrasfzData = DrasfzPrimitive | DrasfzData[] | DrasfzValue;
 Example:
 
 ```ts
-import type { DrasfzValue } from "drasfz";
+import type { DrasfzValue } from "@rickmc310/drasfz";
 
 const data: DrasfzValue = {
   id: 10,
@@ -121,7 +121,7 @@ Supported value kinds: strings, numbers, booleans, `null`, arrays, objects, and 
 A codec defines how your application type is converted to/from `DrasfzValue`:
 
 ```ts
-import type { DrasfzCodec, DrasfzValue } from "drasfz";
+import type { DrasfzCodec, DrasfzValue } from "@rickmc310/drasfz";
 
 export interface DrasfzCodec<T = unknown> {
   encode(data: T): DrasfzValue;
@@ -134,7 +134,7 @@ Drasfz does not auto-serialize arbitrary classes. This keeps the library decoupl
 #### Custom codec example
 
 ```ts
-import type { DrasfzCodec, DrasfzValue } from "drasfz";
+import type { DrasfzCodec, DrasfzValue } from "@rickmc310/drasfz";
 
 type User = {
   id: number;
@@ -165,7 +165,7 @@ You can also validate input inside `decode` (for example with Zod) if your appli
 The `Drasfz` class orchestrates the full persistence flow.
 
 ```ts
-import { Drasfz } from "drasfz";
+import { Drasfz } from "@rickmc310/drasfz";
 
 const drasfz = new Drasfz();
 ```
@@ -341,7 +341,7 @@ This separation lets you swap extraction or interpretation independently.
 ### Reader contract
 
 ```ts
-import type { DrasfzFileReader } from "drasfz";
+import type { DrasfzFileReader } from "@rickmc310/drasfz";
 
 export interface DrasfzFileReader {
   read(file: Buffer): Promise<Buffer>;
@@ -351,7 +351,7 @@ export interface DrasfzFileReader {
 ### Parser contract
 
 ```ts
-import type { DrasfzFileParser } from "drasfz";
+import type { DrasfzFileParser } from "@rickmc310/drasfz";
 
 export interface DrasfzFileParser<T = unknown> {
   parse(text: Buffer): Promise<T>;
@@ -361,8 +361,8 @@ export interface DrasfzFileParser<T = unknown> {
 ### Reading a DOCX (default pipeline)
 
 ```ts
-import { Drasfz } from "drasfz";
-import type { DrasfzDocx } from "drasfz";
+import { Drasfz } from "@rickmc310/drasfz";
+import type { DrasfzDocx } from "@rickmc310/drasfz";
 
 const drasfz = new Drasfz();
 
@@ -418,8 +418,8 @@ The default DOCX parser extracts paragraph blocks (`w:p`), reads the paragraph s
 You can replace only the parser while keeping the default DOCX reader:
 
 ```ts
-import { Drasfz } from "drasfz";
-import type { DrasfzFileParser } from "drasfz";
+import { Drasfz } from "@rickmc310/drasfz";
+import type { DrasfzFileParser } from "@rickmc310/drasfz";
 
 class MyDocxParser implements DrasfzFileParser<string[]> {
   async parse(text: Buffer): Promise<string[]> {
@@ -445,8 +445,8 @@ When you override only the parser, the default reader still extracts `word/docum
 You can replace both stages. The reader and parser must be compatible with each other (the parser must understand the bytes produced by the reader).
 
 ```ts
-import { Drasfz } from "drasfz";
-import type { DrasfzFileReader, DrasfzFileParser } from "drasfz";
+import { Drasfz } from "@rickmc310/drasfz";
+import type { DrasfzFileReader, DrasfzFileParser } from "@rickmc310/drasfz";
 
 class RawTextReader implements DrasfzFileReader {
   async read(file: Buffer): Promise<Buffer> {
@@ -478,7 +478,7 @@ const lines = await drasfz.read({
 `DrasfzDocxCodec` converts a `DrasfzDocx` document to/from `DrasfzValue`. This is useful when you want to store an interpreted DOCX document in the compact `.drasfz` format.
 
 ```ts
-import { Drasfz, DrasfzDocxCodec } from "drasfz";
+import { Drasfz, DrasfzDocxCodec } from "@rickmc310/drasfz";
 
 const drasfz = new Drasfz();
 
