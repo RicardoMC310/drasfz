@@ -32,10 +32,12 @@ The library is intentionally **independent of consumer domain models**. Drasfz d
 - `.drasfz` persistence pipeline: `save -> codec.encode -> XML serialize -> Zstd compress -> file`.
 - Restore pipeline: `load -> file -> Zstd decompress -> XML parse -> deserialize -> codec.decode`.
 - DOCX reading pipeline: `.docx -> reader -> parser -> DrasfzDocx` document model.
+- Generic `read<T extends DrasfzDocument = DrasfzDocument>()` with runtime validation of the `DrasfzDocument` base class.
 - Pluggable DOCX readers/parsers (use the defaults or provide your own).
 - Built-in `DrasfzDocxCodec` for encoding/decoding interpreted DOCX documents.
+- `DrasfzDocument` abstract base class for interpreted documents (`DrasfzDocx` extends it).
 - Typed errors: `DrasfzError`, `DrasfzValidationError`, `DrasfzConfigError`, `DrasfzFileError`, `DrasfzPipelineError`.
-- Input validation for API configuration, filenames, file type, constructors and constructor args.
+- Input validation for API configuration, filenames, file type, constructors, constructor args and parser output.
 - Stage-level error wrapping for `save`, `load` and `read` (`"operation: failed during stage"`, preserving the original error in `cause`).
 - Automatic extension handling: `.drasfz` is appended when missing; a mismatched extension is rejected.
 - TypeScript declarations included (ESM package).
@@ -62,6 +64,7 @@ import {
   DrasfzDocxCodec,
   DrasfzDocxFileReader,
   DrasfzDocxFileParser,
+  DrasfzDocument,
   DrasfzError,
   DrasfzConfigError,
   DrasfzFileError,
@@ -79,10 +82,11 @@ import type {
   DrasfzFileReader,
   DrasfzFileReaderConstructor,
   DrasfzFileParser,
-  DrasfzFileParserConstructor,
-  DrasfzDocument
+  DrasfzFileParserConstructor
 } from "@rickmc310/drasfz";
 ```
+
+`DrasfzDocument` is exported as a value, so it can be extended by custom document classes.
 
 ## Core concepts
 
@@ -265,7 +269,7 @@ class DrasfzFileError extends DrasfzError {}
 class DrasfzPipelineError extends DrasfzError {}
 ```
 
-- `DrasfzValidationError`: invalid configuration shape, filename or file type.
+- `DrasfzValidationError`: invalid configuration shape, filename, file type or parser output.
 - `DrasfzConfigError`: invalid constructor/args passed to the library.
 - `DrasfzPipelineError`: a failure in one of the internal stages (constructor/encode/serialize/compress/read/decompress/parse/deserialize/decode). The original error is kept in `error.cause`.
 - `DrasfzFileError`: declared and exported for file-related errors. The current `save`/`load`/`read` code does not throw it directly (filesystem failures are currently wrapped by `DrasfzPipelineError`).
@@ -304,6 +308,10 @@ try {
 - `codecArgs`, `readerArgs` and `parserArgs` must be arrays when provided.
 - `type` in `read()` must be a supported type (`"docx"` in this version).
 - A file extension must match the operation: `.drasfz` for `save`/`load`, `.docx` for `read` (extension is added when missing).
+- The value returned by a parser in `read()` must be an instance of `DrasfzDocument`; a plain object with `text()`/`type()` is rejected with:
+  `Parser returned an invalid document. Expected an instance of DrasfzDocument.`
+
+This last check happens **after** the `read` stages and throws `DrasfzValidationError` directly (it is not wrapped in `DrasfzPipelineError`).
 
 ### Stage names used in errors
 
@@ -418,6 +426,39 @@ Drasfz separates document ingestion into two components:
 
 This separation lets you swap extraction or interpretation independently.
 
+### Document contract
+
+`DrasfzDocument` is an **abstract class** (not just an interface):
+
+```ts
+export abstract class DrasfzDocument {
+  text(): string { return ""; }
+  type(): string { return "<no-type>"; }
+}
+```
+
+Concrete documents extend it (for example, `DrasfzDocx extends DrasfzDocument`). `read()` validates the parser output with `instanceof DrasfzDocument`, so a parser used with `read()` must return an instance of that class — a plain object with `text()`/`type()` methods is rejected.
+
+Because `DrasfzDocument` is exported as a value, you can define your own document classes:
+
+```ts
+import { DrasfzDocument } from "@rickmc310/drasfz";
+
+class MyDocument extends DrasfzDocument {
+  constructor(private readonly lines: string[]) {
+    super();
+  }
+
+  override text(): string {
+    return this.lines.join("\n");
+  }
+
+  override type(): string {
+    return "my-document";
+  }
+}
+```
+
 ### Reader contract
 
 ```ts
@@ -437,6 +478,8 @@ export interface DrasfzFileParser<T = unknown> {
   parse(text: Buffer): Promise<T>;
 }
 ```
+
+For a parser passed to `Drasfz.read()`, `T` must be a document class that extends `DrasfzDocument` (or the built-in `DrasfzDocx`), because `read()` checks the result with `instanceof DrasfzDocument`.
 
 ### Pipeline registry
 
@@ -471,7 +514,7 @@ console.log(doc.type()); // "docx"
 console.log(doc.text()); // extracted paragraph text joined by newlines
 ```
 
-`read()` returns `Promise<DrasfzDocument>` (the minimal `text()`/`type()` interface). DOCX-specific members like `blocks()` are not part of that contract:
+`read<T extends DrasfzDocument = DrasfzDocument>()` returns `Promise<T>`. Without a generic, the type is the abstract base class `DrasfzDocument`, so DOCX-specific members like `blocks()` are not available:
 
 ```ts
 const doc = await drasfz.read({ filename: "genesis1", type: "docx" });
@@ -479,40 +522,41 @@ const doc = await drasfz.read({ filename: "genesis1", type: "docx" });
 // doc.blocks() is not available on DrasfzDocument.
 ```
 
-Use a cast/narrowing only when you know the default DOCX pipeline produced the value:
+Pass `DrasfzDocx` as the generic when you know the default DOCX pipeline produced the document:
 
 ```ts
 import type { DrasfzDocx } from "@rickmc310/drasfz";
 
-const doc = await drasfz.read({
+const doc = await drasfz.read<DrasfzDocx>({
   filename: "genesis1",
   type: "docx"
-}) as DrasfzDocx;
+});
 
 console.log(doc.blocks());
 ```
 
-The current `read()` signature is **not generic** anymore. To get a custom shape from a custom parser, narrow/cast the result yourself (or validate it in your own code).
+The generic is a **compile-time assertion only**. At runtime, `read()` checks `parsed instanceof DrasfzDocument`; it does not verify `instanceof T`. Use a specific generic only when the pipeline/parser guarantees that subclass.
 
 How the default DOCX pipeline works:
 
 - `Drasfz.read()` resolves `${filename}.docx` (adds the extension when missing).
 - `DrasfzDocxFileReader` opens the DOCX (ZIP) and extracts `word/document.xml`.
 - `DrasfzDocxFileParser` parses that XML and builds a `DrasfzDocx` document.
+- `read()` then verifies `parsed instanceof DrasfzDocument`; if that fails, it throws `DrasfzValidationError`.
 - Any stage failure is wrapped in `DrasfzPipelineError`, with the original error in `cause`.
 
 ### DOCX document model (`DrasfzDocx`)
 
-`DrasfzDocx` implements the minimal `DrasfzDocument` interface:
+`DrasfzDocx` extends the `DrasfzDocument` abstract class:
 
 ```ts
-export interface DrasfzDocument {
-  text(): string;
-  type(): string;
+export abstract class DrasfzDocument {
+  text(): string { return ""; }
+  type(): string { return "<no-type>"; }
 }
 ```
 
-`DrasfzDocx` exposes:
+`DrasfzDocx` overrides `text()`/`type()` and exposes:
 
 - `blocks()` — returns the parsed block array.
 - `text()` — returns block contents joined with `\n`.
@@ -532,21 +576,22 @@ The default DOCX parser extracts paragraph blocks (`w:p`), reads the paragraph s
 
 ### Using a custom parser
 
-You can replace only the parser while keeping the default DOCX reader:
+You can replace only the parser while keeping the default DOCX reader. Since `read()` checks the result with `instanceof DrasfzDocument`, return a built-in document instance such as `DrasfzDocx`:
 
 ```ts
-import { Drasfz } from "@rickmc310/drasfz";
+import { Drasfz, DrasfzDocx } from "@rickmc310/drasfz";
 import type { DrasfzFileParser } from "@rickmc310/drasfz";
-import type { DrasfzDocument } from "@rickmc310/drasfz";
 
-class MyDocxParser implements DrasfzFileParser<DrasfzDocument> {
-  async parse(text: Buffer): Promise<DrasfzDocument> {
+class MyDocxParser implements DrasfzFileParser<DrasfzDocx> {
+  async parse(text: Buffer): Promise<DrasfzDocx> {
     const xml = text.toString("utf-8");
 
-    return {
-      type: () => "docx",
-      text: () => xml
-    };
+    return new DrasfzDocx([
+      {
+        type: "paragraph",
+        content: xml
+      }
+    ]);
   }
 }
 
@@ -559,6 +604,8 @@ const result = await drasfz.read({
 });
 ```
 
+Returning a plain object like `{ text: () => ..., type: () => ... }` is not enough: `read()` will throw `DrasfzValidationError`.
+
 When you override only the parser, the default reader still extracts `word/document.xml` and passes its bytes to your parser.
 
 ### Using a custom reader + parser
@@ -566,12 +613,8 @@ When you override only the parser, the default reader still extracts `word/docum
 You can replace both stages. The reader and parser must be compatible with each other (the parser must understand the bytes produced by the reader).
 
 ```ts
-import { Drasfz } from "@rickmc310/drasfz";
-import type {
-  DrasfzFileReader,
-  DrasfzFileParser,
-  DrasfzDocument
-} from "@rickmc310/drasfz";
+import { Drasfz, DrasfzDocument } from "@rickmc310/drasfz";
+import type { DrasfzFileReader, DrasfzFileParser } from "@rickmc310/drasfz";
 
 class RawTextReader implements DrasfzFileReader {
   async read(file: Buffer): Promise<Buffer> {
@@ -580,14 +623,16 @@ class RawTextReader implements DrasfzFileReader {
   }
 }
 
-class LinesDocument implements DrasfzDocument {
-  constructor(private readonly lines: string[]) {}
+class LinesDocument extends DrasfzDocument {
+  constructor(private readonly lines: string[]) {
+    super();
+  }
 
-  text(): string {
+  override text(): string {
     return this.lines.join("\n");
   }
 
-  type(): string {
+  override type(): string {
     return "lines";
   }
 }
@@ -600,13 +645,15 @@ class LinesParser implements DrasfzFileParser<LinesDocument> {
 
 const drasfz = new Drasfz();
 
-const document = await drasfz.read({
+const document = await drasfz.read<LinesDocument>({
   filename: "genesis1",
   type: "docx",
   reader: RawTextReader,
   parser: LinesParser
 });
 ```
+
+The parser must return an object that passes `instanceof DrasfzDocument`; extending the exported base class satisfies that check. Note that `read<LinesDocument>()` only types the result — the runtime check is still against `DrasfzDocument`, not `LinesDocument`.
 
 `read()` also accepts `readerArgs` and `parserArgs` to pass constructor arguments to custom implementations. Those arrays are validated and forwarded with `new Reader(...readerArgs ?? [])` / `new Parser(...parserArgs ?? [])`.
 
@@ -621,10 +668,10 @@ import type { DrasfzDocx } from "@rickmc310/drasfz";
 const drasfz = new Drasfz();
 
 // 1) Read and interpret a DOCX
-const doc = await drasfz.read({
+const doc = await drasfz.read<DrasfzDocx>({
   filename: "genesis1",
   type: "docx"
-}) as DrasfzDocx;
+});
 
 // 2) Store the interpreted document as .drasfz
 await drasfz.save({
@@ -666,14 +713,20 @@ Notes about the current DOCX codec implementation:
   - `conf.codecArgs?: ConstructorParameters<C>` — optional codec constructor args.
   - Validates config/filename/constructor/args, then runs the stages `codec.new -> filesystem.read -> zstd.decompress -> xml.parse -> xml.deserialize -> codec.decode`.
   - Returns the decoded value as `T` (inferred from the codec). If inference is not available, pass the generic explicitly: `load<User>(...)`.
-- `read(conf): Promise<DrasfzDocument>` (non-generic in the current implementation)
+- `read<T extends DrasfzDocument = DrasfzDocument>(conf): Promise<T>`
   - `conf.filename: string` — filename; the source extension is added when missing.
   - `conf.type: DrasfzFileTypeAllowed` — source file type (currently only `"docx"`).
   - `conf.reader?: DrasfzFileReaderConstructor` — optional custom reader.
   - `conf.readerArgs?: unknown[]` — optional reader constructor args.
   - `conf.parser?: DrasfzFileParserConstructor<DrasfzDocument>` — optional custom parser.
   - `conf.parserArgs?: unknown[]` — optional parser constructor args.
-  - Returns the parser result as `DrasfzDocument`. Use a cast/narrowing when you need a more specific type (e.g. `DrasfzDocx`).
+  - Runs stages `reader.new -> parser.new -> filesystem.read -> reader.read -> parsed.parse`.
+  - After `parsed.parse`, validates `parsed instanceof DrasfzDocument` and throws `DrasfzValidationError` if it fails.
+  - Returns the parser result as `T`; the default is `DrasfzDocument`. The generic is not validated at runtime (`instanceof T` is not checked). Use `read<DrasfzDocx>(...)` when the pipeline guarantees that subclass.
+
+### Document base class
+
+- `DrasfzDocument` — abstract class for interpreted documents; default `text()` returns `""` and default `type()` returns `"<no-type>"`. Exported as a value so custom document classes can extend it.
 
 ### Built-in DOCX classes
 
@@ -685,7 +738,7 @@ Notes about the current DOCX codec implementation:
 ### Errors and helpers
 
 - `DrasfzError` — base class for library errors.
-- `DrasfzValidationError` — invalid input/filename/type.
+- `DrasfzValidationError` — invalid input/filename/type/parser output.
 - `DrasfzConfigError` — invalid constructor or args.
 - `DrasfzFileError` — exported file-error class (not currently thrown directly).
 - `DrasfzPipelineError` — stage failure wrapper (message: `<operation>: failed during <stage>`; original error in `cause`).
@@ -695,7 +748,7 @@ Notes about the current DOCX codec implementation:
 
 - **Alpha API/format:** breaking changes may happen in `0.x` releases.
 - **Supported document reading type:** only `"docx"` is currently supported by `Drasfz.read()`.
-- **Non-generic `read()`:** it returns `DrasfzDocument`; `blocks()` requires a cast/assertion to `DrasfzDocx`.
+- **Generic `read<T>()` is not runtime-validated:** `read()` only checks `instanceof DrasfzDocument`, not `instanceof T`; passing `read<DrasfzDocx>()` is a compile-time assertion.
 - **DOCX parsing scope:** the default parser extracts paragraph blocks (`w:p`) and paragraph style; it does not yet model tables, images, lists, hyperlinks, headers/footers, rich inline formatting, etc.
 - **No renderer layer yet:** there is no built-in HTML/Markdown renderer in the current implementation.
 - **No format metadata yet:** the serializer/deserializer does not currently write/read a metadata block (version/compression metadata) in `.drasfz` files.
