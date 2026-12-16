@@ -1,5 +1,5 @@
 
-export interface DrasfzDocument {
-  text(): string;
-  type(): string;
+export abstract class DrasfzDocument {
+  text(): string { return ""; };
+  type(): string { return "<no-type>" };
 }

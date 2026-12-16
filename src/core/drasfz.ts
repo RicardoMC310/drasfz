@@ -1,4 +1,4 @@
-import type { DrasfzDocument } from "../document/document.interface.js";
+import { DrasfzDocument } from "../document/document.interface.js";
 import { DrasfzDocxFileParser } from "../document/docx/file-parser.docx.js";
 import { DrasfzDocxFileReader } from "../document/docx/file-reader.docx.js";
 import type { DrasfzFileParser, DrasfzFileParserConstructor } from "../document/file-parser.interface.js";
@@ -12,7 +12,7 @@ import { readFile, writeFile } from "fs/promises";
 import { DrasfzValidator } from "./validation.js";
 import { DrasfzPathFileSystem } from "./path.js";
 import { executeStage } from "./stage.js";
-import { DrasfzPipelineError } from "./errors.js";
+import { DrasfzPipelineError, DrasfzValidationError } from "./errors.js";
 
 type DrasfzSaveType<T, C extends DrasfzCodecConstructor<T>> = {
   data: T;
@@ -114,7 +114,7 @@ export class Drasfz {
     return await executeStage("load", "codec.decode", () => codec.decode(data));
   }
 
-  public async read(conf: DrasfzReadType<DrasfzDocument, DrasfzFileReaderConstructor, DrasfzFileParserConstructor<DrasfzDocument>>): Promise<DrasfzDocument> {
+  public async read<T extends DrasfzDocument = DrasfzDocument>(conf: DrasfzReadType<DrasfzDocument, DrasfzFileReaderConstructor, DrasfzFileParserConstructor<DrasfzDocument>>): Promise<T> {
     this.validator.validateConfig(conf, "read");
     this.validator.validateFilename(conf.filename);
     this.validator.validateFileType(conf.type);
@@ -146,6 +146,12 @@ export class Drasfz {
     const document = await executeStage("read", "reader.read", () => reader.read(fileBuffer));
     const parsed = await executeStage("read", "parsed.parse", () => parser.parse(document));
 
-    return parsed;
+    if (!(parsed instanceof DrasfzDocument)) {
+      throw new DrasfzValidationError(
+        "Parser returned an invalid document. Expected an instance of DrasfzDocument."
+      );
+    }
+
+    return parsed as T;
   }
 }

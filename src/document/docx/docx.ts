@@ -1,4 +1,4 @@
-import type { DrasfzDocument } from "../document.interface.js";
+import { DrasfzDocument } from "../document.interface.js";
 
 export type DocxDocumentBlock =
   | DocumentParagraph;
@@ -9,21 +9,23 @@ type DocumentParagraph = {
   style?: string | undefined;
 };
 
-export class DrasfzDocx implements DrasfzDocument {
+export class DrasfzDocx extends DrasfzDocument {
 
   constructor(
     private readonly _blocks: DocxDocumentBlock[]
-  ) {}
+  ) {
+    super();
+  }
 
   public blocks(): DocxDocumentBlock[] {
     return this._blocks;
   }
 
-  public text(): string {
+  public override text(): string {
     return this._blocks.map(block => block.content).join("\n");
   }
 
-  public type(): string {
+  public override type(): string {
     return "docx";
   }
 

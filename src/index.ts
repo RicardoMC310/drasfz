@@ -6,6 +6,10 @@ export { DrasfzDocxFileReader } from "./document/docx/file-reader.docx.js";
 export { DrasfzDocxFileParser } from "./document/docx/file-parser.docx.js";
 
 export {
+  DrasfzDocument
+} from "./document/document.interface.js";
+
+export {
   DrasfzError,
   DrasfzConfigError,
   DrasfzFileError,
@@ -38,6 +42,3 @@ export type {
   DrasfzFileParserConstructor
 } from "./document/file-parser.interface.js";
 
-export type {
-  DrasfzDocument
-} from "./document/document.interface.js";
