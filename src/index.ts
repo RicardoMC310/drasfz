@@ -5,6 +5,18 @@ export { DrasfzDocxCodec } from "./document/docx/codec.docx.js";
 export { DrasfzDocxFileReader } from "./document/docx/file-reader.docx.js";
 export { DrasfzDocxFileParser } from "./document/docx/file-parser.docx.js";
 
+export {
+  DrasfzError,
+  DrasfzConfigError,
+  DrasfzFileError,
+  DrasfzPipelineError,
+  DrasfzValidationError
+} from "./core/errors.js";
+
+export type {
+  DrasfzFileTypeAllowed
+} from "./core/drasfz.js";
+
 export type {
   DrasfzCodec,
   DrasfzCodecConstructor
