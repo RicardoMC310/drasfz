@@ -1,5 +1,6 @@
 import type { DrasfzCodec } from "../../core/codec.js";
 import type { DrasfzValue } from "../../core/value.js";
+import { DrasfzValidationError } from "../../core/errors.js";
 import { DrasfzDocx, type DocxDocumentBlock } from "./docx.js";
 
 import z from "zod/v4";
@@ -14,24 +15,54 @@ const DocxSchema = z.object({
 
 export class DrasfzDocxCodec implements DrasfzCodec<DrasfzDocx> {
 
-  decode(data: DrasfzValue): DrasfzDocx {
-    const parsed = DocxSchema.parse(data);
+  public decode(data: DrasfzValue): DrasfzDocx {
+    let parsed: z.infer<typeof DocxSchema>;
 
-    const blocks: DocxDocumentBlock[] = parsed.blocks.map(b => ({
-      type: b.type,
-      content: b.content,
-      style: b.style
+    try {
+      parsed = DocxSchema.parse(data);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        throw new DrasfzValidationError(
+          "Invalid DOCX data. One or more document blocks have an invalid structure.",
+          { cause: error }
+        );
+      }
+
+      throw error;
+    }
+
+    const blocks: DocxDocumentBlock[] = parsed.blocks.map(block => ({
+      type: block.type,
+      content: block.content,
+      style: block.style
     }));
 
     return new DrasfzDocx(blocks);
   }
 
-  encode(data: DrasfzDocx): DrasfzValue {
+  public encode(data: DrasfzDocx): DrasfzValue {
+    let parsed: z.infer<typeof DocxSchema>;
+
+    try {
+      parsed = DocxSchema.parse({
+        blocks: data.blocks()
+      });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        throw new DrasfzValidationError(
+          "Cannot encode invalid DOCX data. One or more document blocks have an invalid structure.",
+          { cause: error }
+        );
+      }
+
+      throw error;
+    }
+
     return {
-      blocks: data.blocks().map(b => ({
-        type: b.type,
-        style: b.style ?? "",
-        content: b.content
+      blocks: parsed.blocks.map(block => ({
+        type: block.type,
+        content: block.content,
+        ...(block.style !== undefined && { style: block.style })
       }))
     };
   }
