@@ -2,61 +2,72 @@ import type { XMLNode } from "./xml.types.js";
 
 export class DrasfzXMLUtil {
 
-  public static getElement(node: XMLNode[], name: string): XMLNode[] {
-    const element = node.find((item) => name in item);
+  public static getElement(
+    node: XMLNode[],
+    name: string
+  ): XMLNode[] {
+    const element = node.find(item => Object.hasOwn(item, name));
 
-    if (!element)
-      return [];
-
-    return [element as XMLNode];
+    return element ? [element] : [];
   }
 
-  public static getChild(node: XMLNode[], name: string): XMLNode[] {
-    const element = node.find((item) => name in item);
 
-    if (!element)
-      return [];
+  public static getChild(
+    node: XMLNode[],
+    name: string
+  ): XMLNode[] {
+    const element = this.getElement(node, name)[0];
 
-    return element[name] as XMLNode[];
+    if (!element) return [];
+
+    const children = element[name];
+
+    return Array.isArray(children) ? children as XMLNode[] : [];
   }
 
-  public static getChildren(node: XMLNode[], name: string): XMLNode[] {
-    return node
-      .filter((item) => name in item);
+  public static getChildren(
+    node: XMLNode[],
+    name: string
+  ): XMLNode[] {
+    return node.filter(item => Object.hasOwn(item, name));
   }
 
   public static getAttribute(node: XMLNode[], elementName: string, attributeName: string): string | undefined {
-    const element = node.find((item) => elementName in item);
+    const element = node.find(
+      item => Object.hasOwn(item, elementName)
+    );
 
-    const target = element ?? node.find((item) => ":@" in item);
+    if (!element) return undefined;
 
-    if (!target) return undefined;
+    const attributes = element[":@"] as Record<string, unknown> | undefined;
+    const value = attributes?.[`@_${attributeName}`];
 
-    const attributes = target[":@"] as Record<string, string> | undefined;
-
-    return attributes?.[`@_${attributeName}`];
-
+    return typeof value === "string" ? value : undefined;
   }
 
-  public static extractText(node: XMLNode[], xmlKey: string = "#text"): string {
+  public static extractText(
+    node: XMLNode[],
+    xmlKey = "#text"
+  ): string {
     let result = "";
 
     for (const element of node) {
       for (const [key, value] of Object.entries(element)) {
         if (key === xmlKey) {
-          result += String(value);
+          if (typeof value === "string" || typeof value === "number") {
+            result += String(value);
+          }
+
           continue;
         }
 
         if (Array.isArray(value)) {
-          result += this.extractText(value, xmlKey);
+          result += this.extractText(value as XMLNode[], xmlKey);
         }
       }
     }
 
     return result;
   }
-
-
 
 }
