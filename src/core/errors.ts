@@ -18,3 +18,5 @@ export class DrasfzConfigError extends DrasfzError {};
 export class DrasfzFileError extends DrasfzError {}
 
 export class DrasfzPipelineError extends DrasfzError {}
+
+export class DrasfzSerializationError extends DrasfzError {}

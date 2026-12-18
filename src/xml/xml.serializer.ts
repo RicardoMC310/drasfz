@@ -1,8 +1,11 @@
+import { DrasfzSerializationError } from "../core/errors.js";
 import type { DrasfzData, DrasfzValue } from "../core/value.js";
 
 export class DrasfzXMLSerializer {
 
   public serialize(data: DrasfzValue): string {
+    this.validateRoot(data);
+
     return [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<drasfz>',
@@ -101,5 +104,99 @@ export class DrasfzXMLSerializer {
     return this.escapeText(value)
       .replaceAll('"', "&quot;")
       .replaceAll("'", "&apos;");
+  }
+
+  private validateRoot(data: unknown): asserts data is DrasfzValue {
+    if (!this.isPlainObject(data)) {
+      throw new DrasfzSerializationError(
+        "Invalid root value. Expected a plain object."
+      );
+    }
+
+    this.validateValue(data, "$", new WeakSet<object>());
+  }
+
+  private validateValue(
+    value: unknown,
+    path: string,
+    ancestors: WeakSet<object>
+  ): void {
+    if (value === null) return;
+
+    switch (typeof value) {
+      case "string":
+      case "boolean":
+        return;
+
+      case "number":
+        if (!Number.isFinite(value)) {
+          throw new DrasfzSerializationError(
+            `Invalid number at "${path}". Expected a finite number.`
+          );
+        }
+        return;
+
+      case "object":
+        break;
+
+      default:
+        throw new DrasfzSerializationError(
+          `Unsupported value at "${path}". Received "${typeof value}".`
+        );
+    }
+
+    if (ancestors.has(value)) {
+      throw new DrasfzSerializationError(
+        `Circular reference detected at "${path}".`
+      );
+    }
+
+    if (!Array.isArray(value) && !this.isPlainObject(value)) {
+      throw new DrasfzSerializationError(
+        `Unsupported object at "${path}". Expected a plain object or array.`
+      );
+    }
+
+    ancestors.add(value);
+
+    try {
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+          if (!Object.hasOwn(value, i)) {
+            throw new DrasfzSerializationError(
+              `Sparse array element at "${path}[${i}]".`
+            );
+          }
+
+          this.validateValue(value[i], `${path}[${i}]`, ancestors);
+        }
+
+        return;
+      }
+
+      for (const key of Reflect.ownKeys(value)) {
+        if (typeof key === "symbol") {
+          throw new DrasfzSerializationError(
+            `Symbol property at "${path}" is not supported.`
+          );
+        }
+
+        const propertyPath = `${path}.${key}`;
+
+        this.validateValue(value[key], propertyPath, ancestors);
+      }
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+
+  private isPlainObject(value: unknown): value is DrasfzValue {
+    if (value === null || typeof value !== "object") {
+      return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+
+    return prototype === Object.prototype || prototype === null;
   }
 }
