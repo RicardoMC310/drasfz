@@ -14,21 +14,27 @@ export class DrasfzXMLDeserializer {
       );
     }
 
-    const data = DrasfzXMLUtil.getChild(root, "data");
+    const dataElement = DrasfzXMLUtil.getElement(root, "data");
 
-    if (data.length === 0) {
+    if (dataElement.length === 0) {
       throw new DrasfzFormatError(
         "Missing Drasfz data element."
       );
     }
 
-    const type = DrasfzXMLUtil.getAttribute(data, "data", "type");
+    const type = DrasfzXMLUtil.getAttribute(
+      dataElement,
+      "data",
+      "type"
+    );
 
     if (type !== "object") {
       throw new DrasfzFormatError(
         `Invalid root data type. Expected "object", received "${type}".`
       );
     }
+
+    const data = DrasfzXMLUtil.getChild(root, "data");
 
     return this.parseProperties(data, "$");
   }
