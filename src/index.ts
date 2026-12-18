@@ -15,7 +15,9 @@ export {
   DrasfzFileError,
   DrasfzPipelineError,
   DrasfzValidationError,
-  DrasfzSerializationError
+  DrasfzSerializationError,
+  DrasfzDeserializationError,
+  DrasfzFormatError
 } from "./core/errors.js";
 
 export type {

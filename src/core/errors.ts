@@ -20,3 +20,7 @@ export class DrasfzFileError extends DrasfzError {}
 export class DrasfzPipelineError extends DrasfzError {}
 
 export class DrasfzSerializationError extends DrasfzError {}
+
+export class DrasfzDeserializationError extends DrasfzError {}
+
+export class DrasfzFormatError extends DrasfzError {}
