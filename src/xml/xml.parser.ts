@@ -3,7 +3,7 @@ import { XMLParser } from "fast-xml-parser";
 import { SyntaxValidator } from "fast-xml-validator";
 
 import type { XMLNode } from "./xml.types.js";
-import { DrasfzXMLParseError } from "../core/errors.js";
+import { DrasfzXMLParseError } from "./errors.xml.js";
 
 export class DrasfzXMLParser {
   private parser: XMLParser;

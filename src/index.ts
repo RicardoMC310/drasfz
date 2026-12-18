@@ -18,10 +18,13 @@ export {
   DrasfzSerializationError,
   DrasfzDeserializationError,
   DrasfzFormatError,
-  DrasfzXMLParseError,
   DrasfzCompressionError,
   DrasfzDecompressionError
 } from "./core/errors.js";
+
+export {
+  DrasfzXMLParseError
+} from "./xml/errors.xml.js";
 
 export type {
   DrasfzFileTypeAllowed

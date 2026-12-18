@@ -25,8 +25,6 @@ export class DrasfzDeserializationError extends DrasfzError {}
 
 export class DrasfzFormatError extends DrasfzError {}
 
-export class DrasfzXMLParseError extends DrasfzError {};
-
 export class DrasfzCompressionError extends DrasfzError {}
 
 export class DrasfzDecompressionError extends DrasfzError {}
