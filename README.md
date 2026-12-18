@@ -36,10 +36,11 @@ The library is intentionally **independent of consumer domain models**. Drasfz d
 - Pluggable DOCX readers/parsers (use the defaults or provide your own).
 - Built-in `DrasfzDocxCodec` for encoding/decoding interpreted DOCX documents.
 - `DrasfzDocument` abstract base class for interpreted documents (`DrasfzDocx` extends it).
-- Typed errors: `DrasfzError`, `DrasfzValidationError`, `DrasfzConfigError`, `DrasfzFileError`, `DrasfzPipelineError`.
-- Input validation for API configuration, filenames, file type, constructors, constructor args and parser output.
-- Stage-level error wrapping for `save`, `load` and `read` (`"operation: failed during stage"`, preserving the original error in `cause`).
-- Automatic extension handling: `.drasfz` is appended when missing; a mismatched extension is rejected.
+- Typed errors: `DrasfzError`, `DrasfzValidationError`, `DrasfzConfigError`, `DrasfzFileError`, `DrasfzPipelineError`, `DrasfzSerializationError`, `DrasfzDeserializationError`, `DrasfzFormatError`, `DrasfzCompressionError`, `DrasfzDecompressionError`, `DrasfzXMLParseError`.
+- Input validation at API boundaries (configuration, filename, file type, constructors and constructor args).
+- Runtime validation in XML/Zstd/DOCX layers (XML syntax, value shape, UTF-8, Zstandard frame signature, DOCX structure, codec data).
+- Stage-level error wrapping for `save`, `load` and `read` (`"<operation>: failed during <stage>"`, preserving the original error in `cause`).
+- Automatic extension handling: `.drasfz` / `.docx` is appended when missing; a mismatched extension is rejected.
 - TypeScript declarations included (ESM package).
 
 ## Installation
@@ -53,7 +54,7 @@ npm install @rickmc310/drasfz
 - **Node.js** (ESM environment). The package is published as an ES module (`"type": "module"`).
 - **TypeScript** is optional for consumers, but type declarations are included.
 
-The package ships with its runtime dependencies (including `@mongodb-js/zstd`, `fast-xml-parser`, `yauzl`, and `zod`).
+The package ships with its runtime dependencies (including `@mongodb-js/zstd`, `fast-xml-parser`, `fast-xml-validator`, `yauzl`, and `zod`).
 
 ## Public exports
 
@@ -69,7 +70,13 @@ import {
   DrasfzConfigError,
   DrasfzFileError,
   DrasfzPipelineError,
-  DrasfzValidationError
+  DrasfzValidationError,
+  DrasfzSerializationError,
+  DrasfzDeserializationError,
+  DrasfzFormatError,
+  DrasfzCompressionError,
+  DrasfzDecompressionError,
+  DrasfzXMLParseError
 } from "@rickmc310/drasfz";
 
 import type {
@@ -199,7 +206,7 @@ await drasfz.save({
 1. Validates the configuration object, filename, codec constructor and `codecArgs` array.
 2. Resolves the filename with `DrasfzPathFileSystem` (adds `.drasfz` when missing; rejects a different explicit extension).
 3. Instantiates the codec and runs `encode()`.
-4. Serializes the resulting `DrasfzValue` to Drasfz XML.
+4. Serializes the resulting `DrasfzValue` to Drasfz XML (with runtime value validation).
 5. Compresses the XML with Zstandard.
 6. Writes the compressed buffer to disk.
 7. Wraps unexpected failures in `DrasfzPipelineError`, preserving the original error as `cause`.
@@ -267,12 +274,26 @@ class DrasfzValidationError extends DrasfzError {}
 class DrasfzConfigError extends DrasfzError {}
 class DrasfzFileError extends DrasfzError {}
 class DrasfzPipelineError extends DrasfzError {}
+class DrasfzSerializationError extends DrasfzError {}
+class DrasfzDeserializationError extends DrasfzError {}
+class DrasfzFormatError extends DrasfzError {}
+class DrasfzCompressionError extends DrasfzError {}
+class DrasfzDecompressionError extends DrasfzError {}
+class DrasfzXMLParseError extends DrasfzError {}
 ```
 
-- `DrasfzValidationError`: invalid configuration shape, filename, file type or parser output.
+- `DrasfzValidationError`: invalid configuration shape, filename, file type, parser output, or invalid codec data.
 - `DrasfzConfigError`: invalid constructor/args passed to the library.
+- `DrasfzFileError`: file input/read errors (used by DOCX reader/parser and exported for consumers).
 - `DrasfzPipelineError`: a failure in one of the internal stages (constructor/encode/serialize/compress/read/decompress/parse/deserialize/decode). The original error is kept in `error.cause`.
-- `DrasfzFileError`: declared and exported for file-related errors. The current `save`/`load`/`read` code does not throw it directly (filesystem failures are currently wrapped by `DrasfzPipelineError`).
+- `DrasfzSerializationError`: invalid data passed to XML serialization (unsupported value/type, non-finite number, circular reference, sparse array, symbol key, non-plain object, invalid root).
+- `DrasfzDeserializationError`: declared/exported deserialization error class.
+- `DrasfzFormatError`: invalid or unsupported Drasfz/XML format/content during deserialization or DOCX parsing.
+- `DrasfzCompressionError`: invalid compression input or Zstandard compression failure.
+- `DrasfzDecompressionError`: invalid compressed payload (including missing Zstandard signature) or decompression/UTF-8 decode failure.
+- `DrasfzXMLParseError`: invalid XML input/syntax or unexpected XML parser result.
+
+> **Note:** when using `Drasfz.save()`, `Drasfz.load()` or `Drasfz.read()`, lower-layer errors (including the typed errors above) are wrapped by `executeStage()` into `DrasfzPipelineError` with the original error in `cause` (except errors that are already `DrasfzPipelineError`).
 
 Example:
 
@@ -280,6 +301,7 @@ Example:
 import {
   Drasfz,
   DrasfzError,
+  DrasfzFormatError,
   DrasfzPipelineError,
   DrasfzValidationError
 } from "@rickmc310/drasfz";
@@ -288,10 +310,10 @@ try {
   await drasfz.load({ filename: "user", codec: UserCodec });
 } catch (error) {
   if (error instanceof DrasfzValidationError) {
-    // bad input (e.g. empty filename)
+    // bad input (e.g. empty filename, invalid parser output)
   } else if (error instanceof DrasfzPipelineError) {
-    console.error(error.message);      // "load: failed during zstd.decompress"
-    console.error(error.cause);        // original library/filesystem error
+    console.error(error.message); // "load: failed during zstd.decompress"
+    console.error(error.cause);   // original error (e.g. DrasfzDecompressionError)
   } else if (error instanceof DrasfzError) {
     // other known Drasfz errors
   } else {
@@ -312,6 +334,16 @@ try {
   `Parser returned an invalid document. Expected an instance of DrasfzDocument.`
 
 This last check happens **after** the `read` stages and throws `DrasfzValidationError` directly (it is not wrapped in `DrasfzPipelineError`).
+
+### Validation performed by lower layers
+
+- **XML serializer**: root must be a plain object; values must be finite numbers/strings/booleans/null/plain objects/arrays; circular references, sparse arrays, symbol keys and unsupported objects/types are rejected with `DrasfzSerializationError` (with a value path like `$`, `$.author.name`, `tags[0]`).
+- **XML parser**: input must be a non-empty string; XML syntax is validated with `fast-xml-validator` before parsing; parse results must be an array; failures throw `DrasfzXMLParseError` (with parser context such as `XML` or `DOCX document.xml`).
+- **XML deserializer**: validates root/data structure, root data type (`object`), property/item shape, duplicate properties, missing value/object/array elements, supported types, finite numbers and strict booleans (`"true"`/`"false"`); failures throw `DrasfzFormatError` with a path.
+- **Zstandard compressor**: compress input must be a non-empty string; compressed input must be a non-empty Buffer with Zstandard frame signature (`28 B5 2F FD`); UTF-8 decode is strict (fatal); failures throw `DrasfzCompressionError` / `DrasfzDecompressionError`.
+- **DOCX reader**: input must be a non-empty Buffer; invalid/unreadable ZIP archives throw `DrasfzDocxFormatError` (internal class extending `DrasfzFileError`); missing `word/document.xml` and read/stream failures throw `DrasfzFileError`/`DrasfzDocxFormatError`.
+- **DOCX parser**: input must be a non-empty Buffer; content must be valid UTF-8; XML must parse; `w:document` and `w:body` are required; failures throw `DrasfzFileError` / `DrasfzFormatError`.
+- **DOCX codec**: `decode()` and `encode()` validate block structure with Zod and throw `DrasfzValidationError` (the original Zod error is kept in `cause`).
 
 ### Stage names used in errors
 
@@ -406,14 +438,16 @@ Implementation details (current):
 - Primitive values are stored in `<value>...</value>`.
 - `null` is represented by `type="null"` with empty content.
 - XML text/attribute escaping is applied during serialization.
-- The deserializer validates basic shape and supported types, throwing plain `Error` objects at this layer; those become `DrasfzPipelineError` when called through `Drasfz.load()`.
+- The serializer validates runtime values before emitting XML (plain object root, finite numbers, no circular refs, no sparse arrays, no symbol keys, no unsupported object instances/types).
+- The deserializer validates format/shape and supported types, throwing `DrasfzFormatError` with a path when data is invalid.
 
 ### Zstandard compression
 
 - Compression uses `@mongodb-js/zstd`.
 - The current implementation compresses with Zstandard level **22**.
-- Decompression returns the UTF-8 XML payload before parsing/deserialization.
-- Compression failures are wrapped as `DrasfzPipelineError` at the `Drasfz.save()` / `Drasfz.load()` boundaries.
+- Decompression validates the Zstandard frame signature (`28 B5 2F FD`) before attempting to decompress.
+- Decompression decodes XML as UTF-8 using a fatal decoder.
+- Compression/decompression failures throw `DrasfzCompressionError` / `DrasfzDecompressionError` (wrapped as `DrasfzPipelineError` when called through `Drasfz.save()` / `Drasfz.load()`).
 
 > **Format note:** the repository includes a `format.xml` example showing a possible metadata block (format version, compression info, sizes). The current serializer/deserializer implementation does **not** emit or read metadata yet; it serializes/deserializes the `data` payload shown above.
 
@@ -474,7 +508,7 @@ export interface DrasfzFileReader {
 ```ts
 import type { DrasfzFileParser } from "@rickmc310/drasfz";
 
-export interface DrasfzFileParser<T = unknown> {
+export interface DrasfzFileParser<T = DrasfzDocument> {
   parse(text: Buffer): Promise<T>;
 }
 ```
@@ -572,7 +606,7 @@ type DocxDocumentBlock = {
 };
 ```
 
-The default DOCX parser extracts paragraph blocks (`w:p`), reads the paragraph style (when present), concatenates run text (`w:r`), and preserves empty paragraphs as blocks.
+The default DOCX parser extracts paragraph blocks (`w:p`), reads the paragraph style (when present), concatenates run text (`w:r`), and preserves empty paragraphs as blocks. It also validates the input buffer, UTF-8 content, and required DOCX XML structure (`w:document`, `w:body`).
 
 ### Using a custom parser
 
@@ -692,9 +726,10 @@ console.log(restored.text());
 Notes about the current DOCX codec implementation:
 
 - `decode()` validates the input shape with Zod before rebuilding the document.
+- `encode()` validates the document block structure with Zod before serializing.
+- Invalid input in `decode()` / `encode()` throws `DrasfzValidationError` (with the original Zod error in `cause`).
 - `encode()` serializes paragraph blocks (`type`, `content`, `style`).
-- Missing paragraph styles are encoded as an empty string (`""`) by the current codec.
-- A Zod failure inside `decode()` becomes `DrasfzPipelineError` when called through `Drasfz.load()`.
+- A paragraph `style` is included only when it is defined.
 
 ## API reference (summary)
 
@@ -738,10 +773,16 @@ Notes about the current DOCX codec implementation:
 ### Errors and helpers
 
 - `DrasfzError` — base class for library errors.
-- `DrasfzValidationError` — invalid input/filename/type/parser output.
+- `DrasfzValidationError` — invalid input/filename/type/parser output/codec data.
 - `DrasfzConfigError` — invalid constructor or args.
-- `DrasfzFileError` — exported file-error class (not currently thrown directly).
+- `DrasfzFileError` — file input/read/format-related errors.
 - `DrasfzPipelineError` — stage failure wrapper (message: `<operation>: failed during <stage>`; original error in `cause`).
+- `DrasfzSerializationError` — invalid runtime value for XML serialization.
+- `DrasfzDeserializationError` — exported deserialization error class.
+- `DrasfzFormatError` — invalid Drasfz/XML/DOCX content format.
+- `DrasfzCompressionError` — Zstandard compression error.
+- `DrasfzDecompressionError` — Zstandard decompression/signature/UTF-8 decode error.
+- `DrasfzXMLParseError` — XML syntax/parser error.
 - `DrasfzFileTypeAllowed` — type: currently `"docx"`.
 
 ## Limitations (current alpha)
@@ -755,7 +796,8 @@ Notes about the current DOCX codec implementation:
 - **Fixed compression level:** Zstandard compression level is currently fixed to `22` in the implementation.
 - **No automatic class serialization:** you must provide a codec for your domain objects.
 - **Filesystem-based convenience API:** `save()`/`load()`/`read()` work with filenames/paths and Node.js filesystem APIs.
-- **Partial validation:** Drasfz validates API input at its boundaries; deeper XML/value/codec/reader/parser outputs are not exhaustively validated, and lower layers still throw plain `Error` in some cases (wrapped as `DrasfzPipelineError` when called through `Drasfz`).
+- **Validation is still evolving:** core boundaries (XML serialization/deserialization/parsing, Zstandard payloads, DOCX read/parse/codec, and public config/filename checks) now have explicit runtime validation, but some deeper format/semantic cases may still be missing in this alpha.
+- **Stage wrapping:** when using `Drasfz.save/load/read`, most lower-layer errors are surfaced as `DrasfzPipelineError` (inspect `cause` for the specific typed error such as `DrasfzFormatError`, `DrasfzXMLParseError`, `DrasfzCompressionError`, etc.).
 
 ## Roadmap / planned (not implemented yet)
 
@@ -767,7 +809,7 @@ The following ideas are planned or being explored, but are **not available in th
 - More extensible registration/selection of readers/parsers/renderers.
 - Custom source handling through a user-provided filesystem/reader abstraction (e.g. custom file system reader) and custom type support.
 - `.drasfz` format evolution with explicit metadata/versioning and compatibility/migration strategies.
-- Deeper validation and more specific error types at lower layers (XML serializer/deserializer, codec encode/decode, reader/parser outputs).
+- Deeper validation coverage and even more granular error surfaces across all layers.
 
 ## Development (local)
 

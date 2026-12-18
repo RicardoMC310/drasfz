@@ -1,6 +1,6 @@
 {
   "name": "@rickmc310/drasfz",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "author": "RicardoMC310",
   "description": "Document Reader And Storage Format with Zstandard",
   "license": "MIT",
